@@ -55,6 +55,20 @@ class CompileRequest(BaseModel):
     common_headers: List[HeaderFile] = Field(default_factory=list)
 
 
+class JobSubmitRequest(BaseModel):
+    """A background compilation job. The CI system owns the job id."""
+
+    job_id: str = Field(
+        ...,
+        min_length=1,
+        max_length=128,
+        description="Caller-assigned job id; reused for idempotent resubmission",
+        examples=["ci-run-2026-12-04-0007"],
+    )
+    board_headers: List[HeaderFile] = Field(default_factory=list)
+    common_headers: List[HeaderFile] = Field(default_factory=list)
+
+
 class CompileResponse(BaseModel):
     status: str = Field(..., description="ok | compile_error")
     cache_status: str = Field(..., description="hit | miss | concurrent_dedup")
@@ -74,6 +88,14 @@ class HeaderValidationError(ValueError):
 
 
 _FILENAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+# Job ids use the same safe charset so each record can be stored as a plain
+# file named "<job_id>.json" without any path-traversal surface.
+_JOB_ID_RE = _FILENAME_RE
+
+
+def validate_job_id(job_id: str) -> None:
+    if not _JOB_ID_RE.match(job_id) or job_id in {".", ".."}:
+        raise HeaderValidationError(f"illegal job id: {job_id!r}")
 _DEFINE_RE = re.compile(
     r"^[ \t]*#[ \t]*define[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]+(.+?)[ \t]*$"
 )

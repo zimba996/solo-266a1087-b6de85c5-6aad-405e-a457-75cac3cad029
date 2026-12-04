@@ -35,7 +35,7 @@ import subprocess
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Awaitable, Callable, Dict, List, Optional, Tuple
 
 from . import config
 from .models import CompileRequest
@@ -131,7 +131,11 @@ class CompileCache:
     # ------------------------------------------------------------------ #
     # Public API
     # ------------------------------------------------------------------ #
-    async def get_or_build(self, req: CompileRequest) -> BuildOutcome:
+    async def get_or_build(
+        self,
+        req: CompileRequest,
+        slot_acquired: Optional[Callable[[], Awaitable[None]]] = None,
+    ) -> BuildOutcome:
         effective = self.merge_headers(req)
         cache_key = self.compute_cache_key(effective)
         obj_path, _ = self._artifact_paths(cache_key)
@@ -163,7 +167,10 @@ class CompileCache:
             # Leader failed before us: we retry the build, but serialized on
             # the same key lock so only one GCC invocation runs at a time.
             return await self._build_locked(
-                cache_key, effective, "concurrent_dedup" if was_contended else "miss"
+                cache_key,
+                effective,
+                "concurrent_dedup" if was_contended else "miss",
+                slot_acquired=slot_acquired,
             )
 
     async def _lock_for(self, cache_key: str) -> asyncio.Lock:
@@ -179,8 +186,13 @@ class CompileCache:
         cache_key: str,
         effective: List[EffectiveHeader],
         status: str,
+        slot_acquired: Optional[Callable[[], Awaitable[None]]] = None,
     ) -> BuildOutcome:
         async with self._pool:
+            # A bounded-pool permit *is* the GCC parallel slot: only callers
+            # that reach this point count as "running".
+            if slot_acquired is not None:
+                await slot_acquired()
             return await asyncio.to_thread(self._build_sync, cache_key, effective, status)
 
     # ------------------------------------------------------------------ #

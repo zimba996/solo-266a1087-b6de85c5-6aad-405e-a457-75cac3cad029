@@ -6,11 +6,19 @@ import logging
 from typing import Optional
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 
 from . import config
 from .cache import CompileCache
-from .models import CompileRequest, CompileResponse, HeaderValidationError, validate_request
+from .jobs import JobConflictError, JobManager, RegistrationError
+from .models import (
+    CompileRequest,
+    CompileResponse,
+    HeaderValidationError,
+    JobSubmitRequest,
+    validate_job_id,
+    validate_request,
+)
 
 logger = logging.getLogger("cc_cache")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -29,6 +37,22 @@ def create_app(comp_cache: Optional[CompileCache] = None) -> FastAPI:
         ),
     )
     comp_cache = comp_cache or CompileCache()
+    job_manager = JobManager(comp_cache)
+    # Exposed for diagnostics/tests; the routes close over the same objects.
+    app.state.comp_cache = comp_cache
+    app.state.job_manager = job_manager
+
+    def _validate_job_headers(req: JobSubmitRequest) -> None:
+        # Reuse the exact restricted-subset checks as /compile by adapting
+        # the job payload to the shared request model.
+        validate_request(
+            CompileRequest(
+                request_id=req.job_id,
+                board_headers=req.board_headers,
+                common_headers=req.common_headers,
+            )
+        )
+        validate_job_id(req.job_id)
 
     @app.get("/health")
     async def health() -> dict:
@@ -101,7 +125,76 @@ def create_app(comp_cache: Optional[CompileCache] = None) -> FastAPI:
                 )
         return {"count": len(entries), "entries": entries}
 
+    # ---------------------------------------------------------------- #
+    # Background compilation jobs
+    # ---------------------------------------------------------------- #
+    @app.post("/jobs", status_code=202)
+    async def submit_job(req: JobSubmitRequest) -> Response:
+        try:
+            _validate_job_headers(req)
+        except HeaderValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        compile_req = CompileRequest(
+            request_id=req.job_id,
+            board_headers=req.board_headers,
+            common_headers=req.common_headers,
+        )
+        try:
+            record, accepted = await job_manager.submit(req.job_id, compile_req)
+        except JobConflictError as exc:
+            # Same job id, different submitted content -- even when the new
+            # payload hashes to the same cache key.
+            raise HTTPException(status_code=409, detail={"error": "job_conflict", "message": str(exc)}) from exc
+        except RegistrationError as exc:
+            # Durable registration failed: the build must not have started.
+            raise HTTPException(status_code=500, detail={"error": "registration_failed", "message": str(exc)}) from exc
+
+        return JSONResponse(
+            status_code=202,
+            content={
+                "status": "accepted" if accepted else "resubmitted",
+                "job_id": record["job_id"],
+                "state": record["state"],
+                "cache_key": record["cache_key"],
+                "submission_checksum": record["submission_checksum"],
+            },
+        )
+
+    @app.get("/jobs/{job_id}")
+    async def get_job(job_id: str) -> dict:
+        try:
+            validate_job_id(job_id)
+        except HeaderValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        record = await job_manager.get(job_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail={"error": "job_not_found", "job_id": job_id})
+        return _job_view(record)
+
+    @app.get("/jobs")
+    async def list_jobs() -> dict:
+        records = await job_manager.list_jobs()
+        return {"count": len(records), "jobs": [_job_view(r) for r in records]}
+
     return app
+
+
+def _job_view(record: dict) -> dict:
+    """Strip internal bookkeeping, expose the documented query shape."""
+    view = {
+        "job_id": record["job_id"],
+        "state": record["state"],
+        "cache_key": record["cache_key"],
+        "submission_checksum": record["submission_checksum"],
+        "submitted_at": record.get("submitted_at"),
+        "started_at": record.get("started_at"),
+        "finished_at": record.get("finished_at"),
+    }
+    result = record.get("result")
+    if result is not None:
+        view["result"] = result
+    return view
 
 
 app = create_app()

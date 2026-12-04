@@ -18,6 +18,9 @@ def _int(name: str, default: int) -> int:
 
 CACHE_ROOT = Path(os.environ.get("CC_CACHE_ROOT", "/data/cache")).resolve()
 WORK_ROOT = Path(os.environ.get("CC_WORK_ROOT", "/data/work")).resolve()
+# Persistent background-job registry. Lives on its own volume so job records
+# survive container restarts independently of build work directories.
+JOB_ROOT = Path(os.environ.get("CC_JOB_ROOT", "/data/jobs")).resolve()
 
 # Target sources shipped inside the image / package.
 TARGET_DIR = Path(__file__).resolve().parent / "target"
@@ -50,3 +53,4 @@ BUILD_DELAY = float(os.environ.get("CC_BUILD_DELAY", "0") or 0)
 def ensure_dirs() -> None:
     CACHE_ROOT.mkdir(parents=True, exist_ok=True)
     WORK_ROOT.mkdir(parents=True, exist_ok=True)
+    JOB_ROOT.mkdir(parents=True, exist_ok=True)

@@ -18,9 +18,10 @@ COPY src ./src
 ENV PYTHONPATH=/app/src \
     CC_CACHE_ROOT=/data/cache \
     CC_WORK_ROOT=/data/work \
+    CC_JOB_ROOT=/data/jobs \
     CC_MAX_PARALLEL_BUILDS=4
 
-RUN mkdir -p /data/cache /data/work
+RUN mkdir -p /data/cache /data/work /data/jobs
 
 EXPOSE 8000
 

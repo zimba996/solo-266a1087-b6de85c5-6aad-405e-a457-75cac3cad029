@@ -10,11 +10,14 @@ services:
       CC_MAX_PARALLEL_BUILDS: "4"
       CC_CACHE_ROOT: /data/cache
       CC_WORK_ROOT: /data/work
+      CC_JOB_ROOT: /data/jobs
     volumes:
       - cc_cache_data:/data/cache
       - cc_work_data:/data/work
+      - cc_jobs_data:/data/jobs
     restart: unless-stopped
 
 volumes:
   cc_cache_data:
   cc_work_data:
+  cc_jobs_data:
