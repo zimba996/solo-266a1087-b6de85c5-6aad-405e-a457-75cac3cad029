@@ -1,0 +1,20 @@
+services:
+  cc-cache:
+    build: .
+    image: firmware-cc-cache:latest
+    container_name: firmware-cc-cache
+    ports:
+      - "8000:8000"
+    environment:
+      # Bounded thread pool: different cache keys build in parallel.
+      CC_MAX_PARALLEL_BUILDS: "4"
+      CC_CACHE_ROOT: /data/cache
+      CC_WORK_ROOT: /data/work
+    volumes:
+      - cc_cache_data:/data/cache
+      - cc_work_data:/data/work
+    restart: unless-stopped
+
+volumes:
+  cc_cache_data:
+  cc_work_data:

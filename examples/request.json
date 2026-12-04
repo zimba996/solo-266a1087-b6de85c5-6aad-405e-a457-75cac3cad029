@@ -1,0 +1,15 @@
+{
+  "request_id": "pipeline-A-build-42",
+  "common_headers": [
+    {
+      "name": "platform.h",
+      "content": "#define PLATFORM_BASE_CLK 100000000\n#define PLATFORM_UART_BASE 0x40002000\n"
+    }
+  ],
+  "board_headers": [
+    {
+      "name": "board.h",
+      "content": "#define BOARD_ID (uint16_t)7\n#define BOARD_CORE_CLK PLATFORM_BASE_CLK / 2\n"
+    }
+  ]
+}
